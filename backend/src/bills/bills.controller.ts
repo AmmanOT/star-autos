@@ -32,6 +32,28 @@ export class BillsController {
     private readonly idempotency: IdempotencyService,
   ) {}
 
+  @Get('price-history')
+  @ApiOperation({ summary: 'Past sale rates for one product and one customer' })
+  @ApiQuery({ name: 'productId', required: true })
+  @ApiQuery({ name: 'customerId', required: false })
+  priceHistory(
+    @CurrentUser() user: AuthUser,
+    @Query('productId') productId?: string,
+    @Query('customerId') customerId?: string,
+  ) {
+    const walkIn = !customerId || customerId === 'walkin';
+    if (isCustomerUser(user)) {
+      return this.billsService.priceHistory(productId ?? '', {
+        customerId: user.customerId ?? undefined,
+        walkIn: false,
+      });
+    }
+    return this.billsService.priceHistory(productId ?? '', {
+      customerId: walkIn ? undefined : customerId,
+      walkIn,
+    });
+  }
+
   @Get()
   @ApiOperation({ summary: 'List bills' })
   @ApiQuery({ name: 'page', required: false })

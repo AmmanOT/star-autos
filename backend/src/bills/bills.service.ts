@@ -30,6 +30,42 @@ export class BillsService {
     });
   }
 
+  async priceHistory(productId: string, scope: { customerId?: string; walkIn?: boolean }) {
+    const id = productId?.trim();
+    if (!id || (!scope.walkIn && !scope.customerId)) return [];
+
+    const params: string[] = [id];
+    let customerSql = 'AND b.customer_id IS NULL';
+    if (!scope.walkIn && scope.customerId) {
+      params.push(scope.customerId);
+      customerSql = `AND b.customer_id = $${params.length}`;
+    }
+
+    const rows = await this.dataSource.query(
+      `SELECT b.bill_number AS "billNumber",
+              b.created_at AS "soldOn",
+              COALESCE(b.customer_name, '') AS "customerName",
+              (item->>'quantity')::int AS quantity,
+              (item->>'unitPrice')::numeric AS "unitPrice"
+       FROM bills b
+       CROSS JOIN LATERAL jsonb_array_elements(b.items) AS item
+       WHERE b.deleted_at IS NULL
+         AND item->>'productId' = $1
+         ${customerSql}
+       ORDER BY b.created_at DESC
+       LIMIT 40`,
+      params,
+    );
+
+    return rows.map((row: { billNumber: string; soldOn: string; customerName: string; quantity: number; unitPrice: string | number }) => ({
+      billNumber: row.billNumber,
+      soldOn: row.soldOn,
+      customerName: row.customerName || null,
+      quantity: Number(row.quantity) || 0,
+      unitPrice: Number(row.unitPrice) || 0,
+    }));
+  }
+
   findAllByCustomer(customerId: string): Promise<Bill[]> {
     return this.billsRepository.find({
       where: { customerId },

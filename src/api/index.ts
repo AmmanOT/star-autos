@@ -75,6 +75,10 @@ export const customersApi = {
 };
 
 export const billsApi = {
+  priceHistory: (productId: string, customerId?: string) =>
+    apiRequest<Array<{ billNumber: string; soldOn: string; customerName: string | null; quantity: number; unitPrice: number }>>(
+      `/bills/price-history${queryString({ productId, customerId: customerId || 'walkin' })}`,
+    ),
   list: async (params: BillListParams = {}): Promise<Paginated<Bill>> => {
     const data = await apiRequest<Bill[] | Paginated<Bill>>(`/bills${queryString(params)}`);
     return asList(data);

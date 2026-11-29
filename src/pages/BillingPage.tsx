@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { newIdempotencyKey } from '../api';
+import { billsApi, newIdempotencyKey } from '../api';
 import { Trash2, Printer, MessageCircle, ShoppingCart } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useStore } from '../contexts/StoreContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useBillingDraft } from '../contexts/BillingDraftContext';
+import { useToast } from '../contexts/ToastContext';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
@@ -15,7 +16,7 @@ import { ThermalReceipt } from '../components/billing/ThermalReceipt';
 import { BillRecordsPanel } from '../components/billing/BillRecordsPanel';
 import { QtyStepper } from '../components/billing/QtyStepper';
 import { CustomerFormModal } from '../components/customers/CustomerFormModal';
-import { formatPKR, whatsappBillLink, buildBillWhatsAppText } from '../utils/format';
+import { formatDateShort, formatPKR, whatsappBillLink, buildBillWhatsAppText } from '../utils/format';
 import { productMatchesSearch } from '../utils/search';
 import { printThermalReceipt } from '../utils/printReceipt';
 import type { Bill, Customer } from '../types';
@@ -23,10 +24,19 @@ import type { Bill, Customer } from '../types';
 type Tab = 'new' | 'records';
 const ADD_NEW_CUSTOMER = '__add_new__';
 
+type PriceHistoryRow = {
+  billNumber: string;
+  soldOn: string;
+  customerName: string | null;
+  quantity: number;
+  unitPrice: number;
+};
+
 export function BillingPage() {
   const { isDemo } = useAuth();
   const { state, dispatch } = useStore();
   const { t, lang } = useLanguage();
+  const toast = useToast();
   const {
     cart,
     customerId,
@@ -54,10 +64,50 @@ export function BillingPage() {
   const [showReceipt, setShowReceipt] = useState(false);
   const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [history, setHistory] = useState<PriceHistoryRow[]>([]);
 
   useEffect(() => {
     syncCartStock(state.products);
   }, [state.products, syncCartStock]);
+
+  useEffect(() => {
+    if (selectedProductId && !cart.some((item) => item.productId === selectedProductId)) {
+      setSelectedProductId(null);
+    }
+  }, [cart, selectedProductId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (tab !== 'new' || event.key.toLowerCase() !== 'h' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      event.preventDefault();
+      const productId = selectedProductId && cart.some((item) => item.productId === selectedProductId)
+        ? selectedProductId
+        : cart.length === 1
+          ? cart[0].productId
+          : null;
+      if (!productId) {
+        toast.error(t('priceHistoryHint'));
+        return;
+      }
+      setSelectedProductId(productId);
+      setHistoryOpen(true);
+      setHistoryLoading(true);
+      setHistory([]);
+      void billsApi
+        .priceHistory(productId, customerId || undefined)
+        .then(setHistory)
+        .catch(() => {
+          setHistory([]);
+          toast.error(t('noPriceHistory'));
+        })
+        .finally(() => setHistoryLoading(false));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tab, selectedProductId, cart, customerId, t, toast]);
 
   const searchResults = useMemo(() => {
     if (!search.trim()) return [];
@@ -224,7 +274,13 @@ export function BillingPage() {
                   {cart.map((item, index) => {
                     const retail = state.products.find((p) => p.id === item.productId)?.retailPrice ?? 0;
                     return (
-                    <div key={item.productId} className="flex items-center gap-3 p-3 rounded-lg bg-[var(--color-surface-elevated)]">
+                    <div
+                      key={item.productId}
+                      onClick={() => setSelectedProductId(item.productId)}
+                      className={`flex items-center gap-3 p-3 rounded-lg bg-[var(--color-surface-elevated)] cursor-pointer ${
+                        selectedProductId === item.productId ? 'ring-2 ring-[var(--color-accent)]' : ''
+                      }`}
+                    >
                       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-100 text-xs font-bold text-brand-800 dark:bg-brand-900/60 dark:text-brand-200">
                         {index + 1}
                       </span>
@@ -318,6 +374,44 @@ export function BillingPage() {
         onClose={() => setAddCustomerOpen(false)}
         onSaved={handleCustomerCreated}
       />
+
+      <Modal
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        title={t('priceHistory')}
+      >
+        {(() => {
+          const item = cart.find((row) => row.productId === selectedProductId);
+          const customer = customerId ? state.customers.find((row) => row.id === customerId) : undefined;
+          return (
+            <div className="space-y-3">
+              <p className="text-sm">
+                <span className="font-semibold">{item?.productName}</span>
+                {' · '}
+                {customer ? customer.name : t('walkIn')}
+              </p>
+              {historyLoading ? (
+                <p className="text-sm text-[var(--color-text-muted)]">…</p>
+              ) : history.length === 0 ? (
+                <p className="text-sm text-[var(--color-text-muted)]">{t('noPriceHistory')}</p>
+              ) : (
+                <ul className="max-h-80 space-y-2 overflow-y-auto">
+                  {history.map((row) => (
+                    <li key={`${row.billNumber}-${row.soldOn}-${row.unitPrice}`} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] px-3 py-2.5">
+                      <div>
+                        <p className="font-semibold">{formatPKR(row.unitPrice)}</p>
+                        <p className="text-xs text-[var(--color-text-muted)]">
+                          {formatDateShort(row.soldOn)} · {row.billNumber} · {t('quantity')} {row.quantity}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
 
       <Modal open={showReceipt} onClose={() => setShowReceipt(false)} title={t('thermalReceipt')} size="sm">
         {receiptBill && (

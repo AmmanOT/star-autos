@@ -25,6 +25,7 @@ export class DemoDataService {
     if (route === '/products') return this.products(query);
     if (route === '/customers') return DEMO_CUSTOMERS;
     if (route === '/bills') return this.bills(query);
+    if (route === '/bills/price-history') return this.priceHistory(query);
     if (route === '/payments') return this.payments(query.customerId);
     if (route === '/reports/dashboard') return this.dashboard();
     if (route === '/reports/overview') return this.overview(query);
@@ -63,6 +64,29 @@ export class DemoDataService {
       const hay = `${product.name} ${product.nameUrdu} ${product.partNumber} ${product.brand}`.toLowerCase();
       return search.split(/\s+/).every((word) => hay.includes(word));
     });
+  }
+
+  private priceHistory(query: Record<string, string | undefined>) {
+    const productId = query.productId?.trim();
+    if (!productId) return [];
+    const walkIn = !query.customerId || query.customerId === 'walkin' || query.walkIn === '1';
+    const bills = demoBills().filter((bill) =>
+      walkIn ? !bill.customerId : bill.customerId === query.customerId,
+    );
+    const rows: Array<{ billNumber: string; soldOn: string; customerName: string | null; quantity: number; unitPrice: number }> = [];
+    for (const bill of bills) {
+      for (const item of bill.items) {
+        if (item.productId !== productId) continue;
+        rows.push({
+          billNumber: bill.billNumber,
+          soldOn: bill.createdAt,
+          customerName: bill.customerName ?? null,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+        });
+      }
+    }
+    return rows.slice(0, 40);
   }
 
   private bills(query: Record<string, string | undefined>) {
