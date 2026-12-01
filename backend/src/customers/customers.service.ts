@@ -39,6 +39,7 @@ export class CustomersService {
       ...dto,
       balance: dto.balance ?? 0,
       creditLimit: dto.creditLimit ?? 0,
+      creditLocked: dto.creditLocked ?? false,
     });
     const saved = await this.customersRepository.save(customer);
     await this.usersService.ensureCustomerPortalUser(saved);

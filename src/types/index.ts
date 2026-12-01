@@ -42,6 +42,7 @@ export interface Customer {
   city: string;
   balance: number; // positive = they owe us, negative = we owe them
   creditLimit: number;
+  creditLocked?: boolean;
   createdAt: string;
 }
 

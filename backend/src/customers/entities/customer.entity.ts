@@ -49,6 +49,9 @@ export class Customer {
   })
   creditLimit: number;
 
+  @Column({ name: 'credit_locked', type: 'boolean', default: false })
+  creditLocked: boolean;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

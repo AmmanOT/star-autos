@@ -496,7 +496,14 @@ export class BillsService {
       throw new NotFoundException(`Customer ${customerId} not found`);
     }
 
-    customer.balance = Number(customer.balance) + delta;
+    const next = Number(customer.balance) + delta;
+    const limit = Number(customer.creditLimit) || 0;
+    if (customer.creditLocked && delta > 0.0001 && next > limit + 0.01) {
+      throw new BadRequestException(
+        `Udhaar is locked at Rs. ${limit.toLocaleString('en-PK')} for ${customer.name}. This sale would make it Rs. ${next.toLocaleString('en-PK')}.`,
+      );
+    }
+    customer.balance = next;
     await manager.save(customer);
   }
 

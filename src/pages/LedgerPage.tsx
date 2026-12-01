@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { customersApi, newIdempotencyKey } from '../api';
-import { Eye, FileDown, Plus, Printer, Trash2 } from 'lucide-react';
+import { Eye, FileDown, Lock, LockOpen, Plus, Printer, Trash2 } from 'lucide-react';
 import { useStore } from '../contexts/StoreContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -19,7 +19,7 @@ import { formatPKR, formatDateShort, pkDateKey } from '../utils/format';
 import { brandedFooter, brandedHeader, escapeHtml, printA4Pdf } from '../utils/exportPdf';
 import { matchesSearch } from '../utils/search';
 import { printThermalReceipt } from '../utils/printReceipt';
-import type { Bill, Payment } from '../types';
+import type { Bill, Customer, Payment } from '../types';
 
 export function LedgerPage() {
   const { state, dispatch } = useStore();
@@ -28,6 +28,7 @@ export function LedgerPage() {
   const { t, lang } = useLanguage();
   const isCustomer = user?.role === 'customer';
   const canDelete = hasPermission('delete');
+  const canLock = !isDemo && hasPermission('edit') && hasPermission('customers');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(
     isCustomer ? user?.customerId ?? state.customers[0]?.id ?? null : state.customers[0]?.id ?? null,
@@ -36,6 +37,9 @@ export function LedgerPage() {
   const [viewBill, setViewBill] = useState<Bill | null>(null);
   const [viewPayment, setViewPayment] = useState<{ payment: Payment; balance: number } | null>(null);
   const [payForm, setPayForm] = useState({ amount: 0, type: 'received' as 'received' | 'paid', method: 'cash' as 'cash' | 'bank', notes: '' });
+  const [lockFor, setLockFor] = useState<Customer | null>(null);
+  const [lockAmount, setLockAmount] = useState('50000');
+  const [locking, setLocking] = useState(false);
   const [customerBills, setCustomerBills] = useState<Bill[]>([]);
   const [customerPayments, setCustomerPayments] = useState<Payment[]>([]);
   const [saving, setSaving] = useState(false);
@@ -98,6 +102,25 @@ export function LedgerPage() {
       cancelled = true;
     };
   }, [selectedId, state.customers, state.payments, state.bills]);
+
+  const saveLock = async (customer: Customer, locked: boolean, limit?: number) => {
+    setLocking(true);
+    try {
+      await dispatch({
+        type: 'UPDATE_CUSTOMER',
+        payload: {
+          ...customer,
+          creditLocked: locked,
+          creditLimit: limit ?? customer.creditLimit,
+        },
+      });
+      setLockFor(null);
+    } catch {
+      /* toast handled in store */
+    } finally {
+      setLocking(false);
+    }
+  };
 
   const handlePayment = async () => {
     if (!selectedId || payForm.amount <= 0 || saving) return;
@@ -284,7 +307,10 @@ export function LedgerPage() {
       <Card>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-bold">{lang === 'ur' ? selected.nameUrdu : selected.name}</h2>
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              {lang === 'ur' ? selected.nameUrdu : selected.name}
+              {selected.creditLocked && <Badge variant="warning">{t('creditLocked')} · {formatPKR(selected.creditLimit)}</Badge>}
+            </h2>
             <p className="text-sm text-[var(--color-text-muted)]">{selected.phone} · {selected.city}</p>
           </div>
           <div className="text-end">
@@ -419,23 +445,55 @@ export function LedgerPage() {
             <SearchInput value={search} onChange={setSearch} placeholder={t('search')} className="mb-4" />
             <div className="space-y-2 max-h-[60vh] overflow-y-auto -mx-2">
               {filteredCustomers.map((c) => (
-                <button
+                <div
                   key={c.id}
-                  onClick={() => setSelectedId(c.id)}
                   className={`w-full text-start p-3 rounded-lg transition-colors border ${
+                    c.creditLocked
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-400'
+                      : 'border-transparent'
+                  } ${
                     selectedId === c.id
-                      ? 'bg-brand-50 dark:bg-brand-800/80 border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/40 shadow-sm'
-                      : 'border-transparent hover:bg-[var(--color-surface-elevated)]'
+                      ? 'ring-2 ring-[var(--color-accent)]/40 shadow-sm'
+                      : 'hover:bg-[var(--color-surface-elevated)]'
                   }`}
                 >
-                  <p className="font-medium">{lang === 'ur' ? c.nameUrdu : c.name}</p>
-                  <div className="flex justify-between items-center mt-1">
-                    <span className="text-xs text-[var(--color-text-muted)]">{c.phone}</span>
-                    <Badge variant={c.balance > 0 ? 'warning' : c.balance < 0 ? 'info' : 'success'}>
-                      {formatPKR(Math.abs(c.balance))}
-                    </Badge>
-                  </div>
-                </button>
+                  <button type="button" onClick={() => setSelectedId(c.id)} className="w-full text-start">
+                    <p className="font-medium flex items-center gap-2">
+                      {c.creditLocked && <Lock size={14} className="text-amber-600 shrink-0" />}
+                      {lang === 'ur' ? c.nameUrdu : c.name}
+                    </p>
+                    <div className="flex justify-between items-center mt-1">
+                      <span className="text-xs text-[var(--color-text-muted)]">{c.phone}</span>
+                      <Badge variant={c.balance > 0 ? 'warning' : c.balance < 0 ? 'info' : 'success'}>
+                        {formatPKR(Math.abs(c.balance))}
+                      </Badge>
+                    </div>
+                    {c.creditLocked && (
+                      <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                        {t('creditLocked')} · {formatPKR(c.creditLimit)}
+                      </p>
+                    )}
+                  </button>
+                  {canLock && (
+                    <div className="mt-2 flex justify-end">
+                      <Button
+                        size="sm"
+                        variant={c.creditLocked ? 'secondary' : 'ghost'}
+                        icon={c.creditLocked ? <LockOpen size={14} /> : <Lock size={14} />}
+                        onClick={() => {
+                          if (c.creditLocked) {
+                            void saveLock(c, false);
+                            return;
+                          }
+                          setLockAmount(String(c.creditLimit || 50000));
+                          setLockFor(c);
+                        }}
+                      >
+                        {c.creditLocked ? t('unlockUdhaar') : t('lockUdhaar')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </Card>
@@ -443,6 +501,24 @@ export function LedgerPage() {
           <div className="lg:col-span-2 space-y-4">{ledgerDetail}</div>
         </div>
       )}
+
+      <Modal open={!!lockFor} onClose={() => setLockFor(null)} title={t('lockUdhaar')}>
+        {lockFor && (
+          <div className="space-y-4">
+            <p className="text-sm">{lang === 'ur' ? lockFor.nameUrdu : lockFor.name}</p>
+            <Input label={t('creditLimit')} type="number" min={0} value={lockAmount} onChange={(e) => setLockAmount(e.target.value)} />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setLockFor(null)}>{t('cancel')}</Button>
+              <Button
+                disabled={locking}
+                onClick={() => void saveLock(lockFor, true, Math.max(0, Number(lockAmount) || 0))}
+              >
+                {locking ? '…' : t('lockUdhaar')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={paymentModal} onClose={() => setPaymentModal(false)} title={t('addPayment')}>
         <div className="space-y-4">

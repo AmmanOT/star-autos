@@ -71,10 +71,11 @@ export function CustomersPage() {
         {filtered.map((c) => {
           const bal = balanceLabel(c.balance);
           return (
-            <Card key={c.id}>
+            <Card key={c.id} className={c.creditLocked ? 'ring-2 ring-amber-400 bg-amber-50 dark:bg-amber-950/30' : ''}>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="font-semibold">{lang === 'ur' ? c.nameUrdu : c.name}</h3>
+                  {c.creditLocked && <span className="mt-1 inline-block"><Badge variant="warning">{t('creditLocked')} · {formatPKR(c.creditLimit)}</Badge></span>}
                   <span className="mt-1 inline-block"><Badge variant="default">{typeLabel(c.type)}</Badge></span>
                 </div>
                 <div className="flex gap-1">

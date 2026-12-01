@@ -16,6 +16,7 @@ const STATEMENTS = [
   `ALTER TABLE bills ADD COLUMN IF NOT EXISTS deleted_at timestamptz`,
   `CREATE INDEX IF NOT EXISTS idx_bills_deleted_at ON bills (deleted_at)`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS retail_price numeric(12,2) NOT NULL DEFAULT 0`,
+  `ALTER TABLE customers ADD COLUMN IF NOT EXISTS credit_locked boolean NOT NULL DEFAULT false`,
   `CREATE TABLE IF NOT EXISTS rental_properties (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     name varchar(160) NOT NULL,

@@ -139,6 +139,11 @@ export function BillingPage() {
       ? state.customers.find((c) => c.id === customerId)
       : undefined;
     const paid = paymentMethod === 'credit' ? 0 : (paidAmount || total);
+    const udhaar = Math.max(0, total - paid);
+    if (customer?.creditLocked && Number(customer.balance) + udhaar > Number(customer.creditLimit) + 0.01) {
+      toast.error(t('creditLockBlocked').replace('{limit}', formatPKR(customer.creditLimit)));
+      return;
+    }
     setSaving(true);
     try {
       const created = (await dispatch({
@@ -331,6 +336,15 @@ export function BillingPage() {
                     ...state.customers.map((c) => ({ value: c.id, label: `${c.name} (${c.phone})` })),
                   ]}
                 />
+                {(() => {
+                  const chosen = customerId ? state.customers.find((row) => row.id === customerId) : undefined;
+                  if (!chosen?.creditLocked) return null;
+                  return (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                      {t('creditLocked')} · {formatPKR(chosen.creditLimit)}
+                    </p>
+                  );
+                })()}
                 <Input label={t('discount')} type="number" value={discount} onChange={(e) => setDiscount(+e.target.value)} />
                 <Select
                   label={t('paymentMethod')}
