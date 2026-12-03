@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { billsApi } from '../../api';
-import { Eye, Pencil, Trash2, Printer, MessageCircle, Plus, Minus } from 'lucide-react';
+import { Eye, Pencil, Trash2, Printer, MessageCircle } from 'lucide-react';
 import { useStore } from '../../contexts/StoreContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePrivacy } from '../../contexts/PrivacyContext';
+import { useToast } from '../../contexts/ToastContext';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
@@ -15,6 +16,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { ThermalReceipt } from './ThermalReceipt';
 import { CustomerFormModal } from '../customers/CustomerFormModal';
 import { BulkPrintBillsButton } from './BulkPrintBills';
+import { QtyStepper } from './QtyStepper';
 import { Pagination } from '../ui/Pagination';
 import type { Bill, BillItem, Customer } from '../../types';
 import { availableQtyForEdit, billProfit, recalcBillTotals } from '../../utils/billEffects';
@@ -218,18 +220,20 @@ export function BillRecordsPanel() {
   );
 }
 
-function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
+export function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved, allowEdit = true }: {
   bill: Bill;
   mode: 'view' | 'edit';
   onClose: () => void;
   onSwitchToEdit: () => void;
   onSaved?: () => void;
+  allowEdit?: boolean;
 }) {
   const { state, dispatch } = useStore();
   const { t, lang } = useLanguage();
   const { hasPermission } = useAuth();
   const { hideFinancials } = usePrivacy();
-  const canEdit = hasPermission('edit');
+  const toast = useToast();
+  const canEdit = allowEdit && hasPermission('edit');
   const isEdit = mode === 'edit';
 
   const [customerId, setCustomerId] = useState(bill.customerId ?? '');
@@ -249,6 +253,41 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
   const [search, setSearch] = useState('');
   const [addCustomerOpen, setAddCustomerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [history, setHistory] = useState<{ billNumber: string; soldOn: string; quantity: number; unitPrice: number }[]>([]);
+
+  useEffect(() => {
+    if (!isEdit) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'h' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      event.preventDefault();
+      const productId = selectedProductId && items.some((item) => item.productId === selectedProductId)
+        ? selectedProductId
+        : items.length === 1
+          ? items[0].productId
+          : null;
+      if (!productId) {
+        toast.error(t('priceHistoryHint'));
+        return;
+      }
+      setSelectedProductId(productId);
+      setHistoryOpen(true);
+      setHistoryLoading(true);
+      setHistory([]);
+      void billsApi
+        .priceHistory(productId, customerId || undefined)
+        .then(setHistory)
+        .catch(() => {
+          setHistory([]);
+          toast.error(t('noPriceHistory'));
+        })
+        .finally(() => setHistoryLoading(false));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isEdit, selectedProductId, items, customerId, t, toast]);
 
   const searchResults = useMemo(() => {
     if (!isEdit) return [];
@@ -294,16 +333,19 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
     setSearch('');
   };
 
-  const updateQty = (productId: string, delta: number) => {
+  const setQty = (productId: string, qty: number) => {
     setItems((prev) =>
       prev.flatMap((i) => {
         if (i.productId !== productId) return [i];
-        const newQty = i.quantity + delta;
-        if (newQty <= 0) return [];
-        if (newQty > i.maxQty) return [i];
-        return [{ ...i, quantity: newQty, total: newQty * i.unitPrice }];
+        if (qty <= 0) return [];
+        const next = Math.min(i.maxQty, qty);
+        return [{ ...i, quantity: next, total: next * i.unitPrice }];
       }),
     );
+  };
+
+  const removeItem = (productId: string) => {
+    setItems((prev) => prev.filter((i) => i.productId !== productId));
   };
 
   const updateItemPrice = (productId: string, unitPrice: number) => {
@@ -319,14 +361,22 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
     if (items.length === 0 || saving) return;
     const customer = customerId ? state.customers.find((c) => c.id === customerId) : undefined;
     const paid = paymentMethod === 'credit' ? 0 : paidAmount;
+    const newDue = Math.max(0, total - paid);
+    const oldDue = Math.max(0, Number(bill.total) - Number(bill.paidAmount));
+    const sameCustomer = Boolean(customer && customer.id === bill.customerId);
+    const balanceWithoutThisBill = customer ? Number(customer.balance) - (sameCustomer ? oldDue : 0) : 0;
+    if (customer?.creditLocked && balanceWithoutThisBill + newDue > Number(customer.creditLimit) + 0.01) {
+      toast.error(t('creditLockBlocked').replace('{limit}', formatPKR(customer.creditLimit)));
+      return;
+    }
     setSaving(true);
     try {
       await dispatch({
         type: 'UPDATE_BILL',
         payload: {
           ...bill,
-          customerId: customer?.id,
-          customerName: customer?.name,
+          customerId: customer?.id ?? null,
+          customerName: customer?.name ?? null,
           items: items.map(({ maxQty: _, ...item }) => item),
           subtotal,
           discount,
@@ -367,42 +417,71 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-4">
             <p className="text-sm font-mono text-[var(--color-text-muted)]">{bill.billNumber}</p>
-            <SearchInput value={search} onChange={setSearch} placeholder={t('search')} />
+            <SearchInput value={search} onChange={setSearch} placeholder={`${t('search')} — name, brand...`} />
             {searchResults.length > 0 && (
-              <div className="space-y-1 border border-[var(--color-border)] rounded-lg p-2">
-                {searchResults.map((p) => (
-                  <button key={p.id} onClick={() => addItem(p.id)} className="w-full text-start p-2 rounded hover:bg-[var(--color-surface-elevated)] text-sm">
-                    <span className="font-medium">{lang === 'ur' ? p.nameUrdu : p.name}</span>
-                    {p.brand ? <span className="text-[var(--color-text-muted)]"> · {p.brand}</span> : null}
-                    <span> — {formatPKR(p.salePrice)}</span>
-                    {(p.retailPrice ?? 0) > 0 ? (
-                      <span className="text-[var(--color-text-muted)]"> · {t('retailPrice')} {formatPKR(p.retailPrice ?? 0)}</span>
-                    ) : null}
-                  </button>
-                ))}
+              <div className="space-y-1 border border-[var(--color-border)] rounded-lg p-2 max-h-52 overflow-y-auto">
+                {searchResults.map((p) => {
+                  const onBill = items.find((i) => i.productId === p.id)?.quantity ?? 0;
+                  const avail = p.quantity + onBill;
+                  return (
+                    <button key={p.id} onClick={() => addItem(p.id)} className="w-full flex items-center justify-between gap-3 text-start p-2 rounded hover:bg-[var(--color-surface-elevated)] text-sm">
+                      <span>
+                        <span className="font-medium">{lang === 'ur' ? p.nameUrdu : p.name}</span>
+                        {p.brand ? <span className="text-[var(--color-text-muted)]"> · {p.brand}</span> : null}
+                      </span>
+                      <span className="text-end shrink-0">
+                        <span className="font-semibold">{formatPKR(p.salePrice)}</span>
+                        {(p.retailPrice ?? 0) > 0 ? <span className="block text-xs text-[var(--color-text-muted)]">{t('retailPrice')} {formatPKR(p.retailPrice ?? 0)}</span> : null}
+                        <span className="block text-xs text-[var(--color-text-muted)]">{t('stock')}: {avail}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
+            <p className="text-xs text-[var(--color-text-muted)]">{t('priceHistoryHint')}</p>
             <div className="space-y-2">
-              {items.map((item, index) => (
-                <div key={item.productId} className="flex items-center gap-2 p-2 rounded-lg bg-[var(--color-surface-elevated)] text-sm">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-brand-100 text-xs font-bold text-brand-800 dark:bg-brand-900/60 dark:text-brand-200">{index + 1}</span>
-                  <div className="flex-1 min-w-0 has-tip" data-tip={item.productName}>
-                    <p className="font-medium truncate">{item.productName}</p>
+              {items.map((item, index) => {
+                const retail = state.products.find((p) => p.id === item.productId)?.retailPrice ?? 0;
+                return (
+                  <div
+                    key={item.productId}
+                    onClick={() => setSelectedProductId(item.productId)}
+                    className={`flex flex-wrap items-center gap-2 p-2 rounded-lg bg-[var(--color-surface-elevated)] text-sm cursor-pointer ${
+                      selectedProductId === item.productId ? 'ring-2 ring-[var(--color-accent)]' : ''
+                    }`}
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-brand-100 text-xs font-bold text-brand-800 dark:bg-brand-900/60 dark:text-brand-200">{index + 1}</span>
+                    <div className="flex-1 min-w-[8rem] has-tip" data-tip={item.brand ? `${item.productName} · ${item.brand}` : item.productName}>
+                      <p className="font-medium truncate">{item.productName}</p>
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        {item.brand ? `${item.brand} · ` : ''}{t('rate')}
+                        {retail > 0 ? ` · ${t('retailPrice')} ${formatPKR(retail)}` : ''}
+                        {` · ${t('stock')} ${item.maxQty}`}
+                      </p>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      value={item.unitPrice}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => updateItemPrice(item.productId, +e.target.value)}
+                      className="w-24 px-2 py-1.5 text-sm text-end rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]"
+                      aria-label={t('rate')}
+                    />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <QtyStepper
+                        value={item.quantity}
+                        max={item.maxQty}
+                        onChange={(qty) => setQty(item.productId, qty)}
+                        onDecrementToZero={() => removeItem(item.productId)}
+                      />
+                    </div>
+                    <span className="font-semibold w-24 text-end">{formatPKR(item.total)}</span>
+                    <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={(e) => { e.stopPropagation(); removeItem(item.productId); }} />
                   </div>
-                  <input
-                    type="number"
-                    min={0}
-                    value={item.unitPrice}
-                    onChange={(e) => updateItemPrice(item.productId, +e.target.value)}
-                    className="w-20 px-2 py-1 text-sm text-end rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]"
-                    aria-label={t('rate')}
-                  />
-                  <Button variant="secondary" size="sm" icon={<Minus size={12} />} onClick={() => updateQty(item.productId, -1)} />
-                  <span className="w-6 text-center">{item.quantity}</span>
-                  <Button variant="secondary" size="sm" icon={<Plus size={12} />} onClick={() => updateQty(item.productId, 1)} />
-                  <span className="font-medium w-20 text-end">{formatPKR(item.total)}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
           <div className="space-y-4">
@@ -419,9 +498,18 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
               options={[
                 { value: '', label: t('walkIn') },
                 { value: ADD_NEW_CUSTOMER, label: t('addNew') },
-                ...state.customers.map((c) => ({ value: c.id, label: c.name })),
+                ...state.customers.map((c) => ({ value: c.id, label: `${c.name} (${c.phone})` })),
               ]}
             />
+            {(() => {
+              const chosen = customerId ? state.customers.find((row) => row.id === customerId) : undefined;
+              if (!chosen?.creditLocked) return null;
+              return (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  {t('creditLocked')} · {formatPKR(chosen.creditLimit)}
+                </p>
+              );
+            })()}
             <Input label={t('discount')} type="number" value={discount} onChange={(e) => setDiscount(+e.target.value)} />
             <Select label={t('paymentMethod')} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as Bill['paymentMethod'])} options={[
               { value: 'cash', label: t('cash') }, { value: 'bank', label: t('bank') },
@@ -461,6 +549,39 @@ function BillDetailModal({ bill, mode, onClose, onSwitchToEdit, onSaved }: {
           </div>
         </>
       )}
+      <Modal open={historyOpen} onClose={() => setHistoryOpen(false)} title={t('priceHistory')} zClass="z-[60]">
+        {(() => {
+          const item = items.find((row) => row.productId === selectedProductId);
+          const customer = customerId ? state.customers.find((row) => row.id === customerId) : undefined;
+          return (
+            <div className="space-y-3">
+              <p className="text-sm">
+                <span className="font-semibold">{item?.productName}</span>
+                {' · '}
+                {customer ? customer.name : t('walkIn')}
+              </p>
+              {historyLoading ? (
+                <p className="text-sm text-[var(--color-text-muted)]">…</p>
+              ) : history.length === 0 ? (
+                <p className="text-sm text-[var(--color-text-muted)]">{t('noPriceHistory')}</p>
+              ) : (
+                <ul className="max-h-80 space-y-2 overflow-y-auto">
+                  {history.map((row) => (
+                    <li key={`${row.billNumber}-${row.soldOn}-${row.unitPrice}`} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] px-3 py-2.5">
+                      <div>
+                        <p className="font-semibold">{formatPKR(row.unitPrice)}</p>
+                        <p className="text-xs text-[var(--color-text-muted)]">
+                          {formatDateShort(row.soldOn)} · {row.billNumber} · {t('quantity')} {row.quantity}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
       <CustomerFormModal
         open={addCustomerOpen}
         onClose={() => setAddCustomerOpen(false)}

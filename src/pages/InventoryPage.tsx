@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, FileDown } from 'lucide-react';
+import { Plus, Pencil, FileDown } from 'lucide-react';
 import { useStore } from '../contexts/StoreContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,7 +40,6 @@ export function InventoryPage() {
   const { t, lang } = useLanguage();
   const { hasPermission, isDemo } = useAuth();
   const canEdit = hasPermission('edit');
-  const canDelete = hasPermission('delete');
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -190,15 +189,6 @@ export function InventoryPage() {
     printA4Pdf(`${shop} — ${t('stockList')}`, body);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm(t('confirmDelete'))) return;
-    try {
-      await dispatch({ type: 'DELETE_PRODUCT', payload: id });
-    } catch {
-      /* toast in store */
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -300,20 +290,10 @@ export function InventoryPage() {
                     </Badge>
                   </td>
                   <td className="px-5 py-3 text-end">
-                    {(canEdit || canDelete) && (
-                    <div className="flex justify-end gap-1">
-                      {canEdit && (
+                    {canEdit && (
+                      <div className="flex justify-end gap-1">
                         <Button variant="ghost" size="sm" icon={<Pencil size={14} />} onClick={() => openEdit(p)} />
-                      )}
-                      {canDelete && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Trash2 size={14} />}
-                          onClick={() => void handleDelete(p.id)}
-                        />
-                      )}
-                    </div>
+                      </div>
                     )}
                   </td>
                 </tr>

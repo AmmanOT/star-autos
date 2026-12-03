@@ -160,7 +160,7 @@ export class BillsService {
       await this.applyStockDelta(manager, items, 'deduct');
       await this.applyCustomerBalanceDelta(
         manager,
-        dto.customerId,
+        dto.customerId ?? undefined,
         dto.total - dto.paidAmount,
       );
 

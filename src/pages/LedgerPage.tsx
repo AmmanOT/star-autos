@@ -14,7 +14,7 @@ import { Select } from '../components/ui/Select';
 import { SearchInput } from '../components/ui/SearchInput';
 import { BulkPrintBillsButton } from '../components/billing/BulkPrintBills';
 import { PaymentReceipt } from '../components/billing/PaymentReceipt';
-import { ThermalReceipt } from '../components/billing/ThermalReceipt';
+import { BillDetailModal } from '../components/billing/BillRecordsPanel';
 import { formatPKR, formatDateShort, pkDateKey } from '../utils/format';
 import { brandedFooter, brandedHeader, escapeHtml, printA4Pdf } from '../utils/exportPdf';
 import { matchesSearch } from '../utils/search';
@@ -28,6 +28,7 @@ export function LedgerPage() {
   const { t, lang } = useLanguage();
   const isCustomer = user?.role === 'customer';
   const canDelete = hasPermission('delete');
+  const canEditBill = !isCustomer && !isDemo && hasPermission('edit');
   const canLock = !isDemo && hasPermission('edit') && hasPermission('customers');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -35,6 +36,7 @@ export function LedgerPage() {
   );
   const [paymentModal, setPaymentModal] = useState(false);
   const [viewBill, setViewBill] = useState<Bill | null>(null);
+  const [billMode, setBillMode] = useState<'view' | 'edit'>('view');
   const [viewPayment, setViewPayment] = useState<{ payment: Payment; balance: number } | null>(null);
   const [payForm, setPayForm] = useState({ amount: 0, type: 'received' as 'received' | 'paid', method: 'cash' as 'cash' | 'bank', notes: '' });
   const [lockFor, setLockFor] = useState<Customer | null>(null);
@@ -359,7 +361,7 @@ export function LedgerPage() {
                           variant="ghost"
                           size="sm"
                           icon={<Eye size={14} />}
-                          onClick={() => setViewBill(b)}
+                          onClick={() => { setBillMode('view'); setViewBill(b); }}
                         />
                         {!isCustomer && canDelete && (
                           <Button
@@ -546,19 +548,16 @@ export function LedgerPage() {
         </div>
       </Modal>
 
-      <Modal open={!!viewBill} onClose={() => setViewBill(null)} title={viewBill?.billNumber ?? t('viewBill')} size="sm">
-        {viewBill && (
-          <div className="space-y-4">
-            <ThermalReceipt bill={viewBill} />
-            <div className="flex justify-end gap-2 no-print">
-              <Button variant="secondary" onClick={() => setViewBill(null)}>{t('cancel')}</Button>
-              {!isCustomer && (
-                <Button icon={<Printer size={16} />} onClick={() => printThermalReceipt()}>{t('printBill')}</Button>
-              )}
-            </div>
-          </div>
-        )}
-      </Modal>
+      {viewBill && (
+        <BillDetailModal
+          key={`${viewBill.id}-${billMode}`}
+          bill={viewBill}
+          mode={canEditBill ? billMode : 'view'}
+          allowEdit={canEditBill}
+          onClose={() => { setViewBill(null); setBillMode('view'); }}
+          onSwitchToEdit={() => setBillMode('edit')}
+        />
+      )}
 
       <Modal
         open={!!viewPayment && !!selected}

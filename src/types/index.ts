@@ -60,8 +60,8 @@ export interface BillItem {
 export interface Bill {
   id: string;
   billNumber: string;
-  customerId?: string;
-  customerName?: string;
+  customerId?: string | null;
+  customerName?: string | null;
   items: BillItem[];
   subtotal: number;
   discount: number;

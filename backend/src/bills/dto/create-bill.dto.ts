@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
@@ -9,6 +9,7 @@ import {
   IsString,
   IsUUID,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { PaymentMethod } from '../../common/enums';
@@ -54,15 +55,18 @@ export class BillItemDto {
 }
 
 export class CreateBillDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @IsOptional()
+  @Transform(({ value }) => (value === '' || value === null ? null : value))
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsUUID()
-  customerId?: string;
+  customerId?: string | null;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true })
   @IsOptional()
+  @Transform(({ value }) => (value === '' || value === null ? null : value))
   @IsString()
-  customerName?: string;
+  customerName?: string | null;
 
   @ApiProperty({ type: [BillItemDto] })
   @IsArray()
